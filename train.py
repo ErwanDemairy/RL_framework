@@ -7,7 +7,10 @@ import argparse
 import collections
 import logging
 
-from four_in_a_row import game, model, mcts
+# To manage import of different games models
+import pkgutil
+import importlib
+import games
 
 from tensorboardX import SummaryWriter
 
@@ -31,6 +34,21 @@ EVALUATE_EVERY_STEP = 100
 EVALUATION_ROUNDS = 20
 STEPS_BEFORE_TAU_0 = 10
 
+def list_player_name():
+    plugins_list = []
+    for _, name, _ in pkgutil.iter_modules(games.__path__):
+        # module = importlib.import_module(f"plugins.{name}")
+        # if hasattr(module, "run"):
+        plugins_list.append(name)
+    return plugins_list
+
+def list_plugins():
+    plugins_list = []
+    for _, name, _ in pkgutil.iter_modules(games.__path__):
+        # module = importlib.import_module(f"plugins.{name}")
+        # if hasattr(module, "run"):
+        plugins_list.append(name)
+    return plugins_list
 
 def evaluate(net1, net2, rounds, device="cpu"):
     n1_win, n2_win = 0, 0
@@ -52,21 +70,45 @@ if __name__ == "__main__":
     logger = logging.getLogger(__name__)
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("-n", "--name", required=True, help="Name of the run")
-    parser.add_argument("--cuda", default=False, action="store_true", help="Enable CUDA")
-    parser.add_argument("--mps", default=False, action="store_true", help="Enable mps computation")
+
+    subparsers = parser.add_subparsers()
+    parser_lg = subparsers.add_parser('list', help='list operation')
+    parser_lg.add_argument( "-g", "--game", dest="list_game", default=None, action="store_true", help="List registered game models")
+    parser_lg.add_argument("-n", "--name", dest="list_name", default=None, action="store_true", help="Name of the player model to use")
+
+    parser_play = subparsers.add_parser('play', help='play a game')
+    parser_play.add_argument("-n", "--name", dest="play_name", required=True, help="Name of the player model")
+    parser_play.add_argument("-g", "--game", dest="play_game", required=True, help="Use game model")
+    parser_play.add_argument("-c", "--cuda", dest="play_cuda", default=False, action="store_true", help="Enable CUDA")
+    parser_play.add_argument("-m", "--mps", dest="play_mps", default=False, action="store_true", help="Enable mps computation")
+
     args = parser.parse_args()
-    if args.mps:
+
+    logger.info(f"args: {args}")
+    if hasattr(args, "list_game") and args.list_game:
+        logger.info(f"Registered games: {list_plugins()}")
+        exit()
+    if hasattr(args, "list_name") and args.list_name:
+        logger.info(f"Registered names of players: {list_player_name()}")
+        exit()
+
+    if args.play_mps:
         device = torch.device("mps")
-    elif args.cuda:
+    elif args.play_cuda:
         device = torch.device("cuda")
     else:
         device = torch.device("cpu")
     logger.info(f"Using device: {device}")
 
-    saves_path = os.path.join("saves", args.name)
+    saves_path = os.path.join("saves", args.play_game, args.play_name)
     os.makedirs(saves_path, exist_ok=True)
-    writer = SummaryWriter(comment="-" + args.name)
+    writer = SummaryWriter(comment="-" + args.play_name)
+
+    if args.play_game in list_plugins():
+        importlib.import_module(f"games.{args.play_game}")
+        game = importlib.import_module(f"games.{args.play_game}.game")
+        mcts = importlib.import_module(f"games.{args.play_game}.mcts")
+        model = importlib.import_module(f"games.{args.play_game}.model")
 
     net = model.Net(input_shape=model.OBS_SHAPE, actions_n=game.GAME_COLS).to(device)
     best_net = ptan.agent.TargetNet(net)
